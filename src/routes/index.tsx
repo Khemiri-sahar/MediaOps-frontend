@@ -127,6 +127,32 @@ function App() {
     }
   };
 
+  const deleteSession = async (id: string) => {
+    if (!confirm("Are you sure you want to delete this session and all its generated videos?")) return;
+
+    try {
+      const response = await apiFetch(`/api/sessions/${id}`, {
+        method: "DELETE",
+      });
+
+      if (!response.ok) {
+        throw new Error(`Failed to delete session (${response.status})`);
+      }
+
+      setSessions((prev) => {
+        const next = prev.filter((s) => s.id !== id);
+        if (activeId === id && next.length > 0) {
+          setActiveId(next[0].id);
+        } else if (next.length === 0) {
+          void createSession();
+        }
+        return next;
+      });
+    } catch (error) {
+      console.error("Failed to delete session:", error);
+    }
+  };
+
   return (
     <ProtectedRoute>
       <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
@@ -137,6 +163,7 @@ function App() {
           onChange={setView}
           onNewSession={createSession}
           onOpenSession={openSession}
+          onDeleteSession={deleteSession}
         />
         <main key={view} className="fade-in min-w-0 flex-1">
           {view === "create" && active && (

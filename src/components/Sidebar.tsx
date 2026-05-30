@@ -1,4 +1,4 @@
-import { Compass, Sparkles, FolderClosed, ChevronsLeft, ChevronsRight, Zap, LogOut, CreditCard, Tag, YoutubeIcon } from "lucide-react";
+import { Compass, Sparkles, FolderClosed, ChevronsLeft, ChevronsRight, Zap, LogOut, CreditCard, Tag, YoutubeIcon, X } from "lucide-react";
 import { useState } from "react";
 import type { View } from "@/lib/types";
 import { useAuth } from "@/lib/auth-context";
@@ -15,6 +15,7 @@ type Props = {
   onChange: (v: View) => void;
   onNewSession: () => void;
   onOpenSession: (id: string) => void;
+  onDeleteSession?: (id: string) => void;
 };
 
 const items: { id: View; label: string; icon: typeof Compass; pro?: boolean }[] = [
@@ -25,7 +26,7 @@ const items: { id: View; label: string; icon: typeof Compass; pro?: boolean }[] 
   { id: "autopilot", label: "Autopilot", icon: Zap, pro: true },
 ];
 
-export function Sidebar({ active, activeSessionId, sessions, onChange, onNewSession, onOpenSession }: Props) {
+export function Sidebar({ active, activeSessionId, sessions, onChange, onNewSession, onOpenSession, onDeleteSession }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const { user, isProUser, logout } = useAuth();
   const navigate = useNavigate();
@@ -120,22 +121,35 @@ export function Sidebar({ active, activeSessionId, sessions, onChange, onNewSess
                             : "No messages yet";
 
                       return (
-                        <button
-                          key={session.id}
-                          onClick={() => onOpenSession(session.id)}
-                          className={`w-full rounded-xl border px-3 py-2.5 text-left transition-all ${
-                            isActiveSession
-                              ? "border-primary/50 bg-primary/10 text-foreground shadow-[0_0_0_1px_color-mix(in_oklab,var(--glow)_20%,transparent)]"
-                              : "border-border bg-surface/40 text-muted-foreground hover:border-primary/30 hover:bg-surface/70 hover:text-foreground"
-                          }`}
-                        >
-                          <div className="truncate font-mono text-[12px] uppercase tracking-wider">
-                            {session.title}
-                          </div>
-                          <div className="mt-1 truncate text-[11px] normal-case tracking-normal text-muted-foreground/90">
-                            {preview}
-                          </div>
-                        </button>
+                        <div key={session.id} className="group/item relative">
+                          <button
+                            onClick={() => onOpenSession(session.id)}
+                            className={`w-full rounded-xl border px-3 py-2.5 text-left transition-all ${
+                              isActiveSession
+                                ? "border-primary/50 bg-primary/10 text-foreground shadow-[0_0_0_1px_color-mix(in_oklab,var(--glow)_20%,transparent)]"
+                                : "border-border bg-surface/40 text-muted-foreground hover:border-primary/30 hover:bg-surface/70 hover:text-foreground"
+                            }`}
+                          >
+                            <div className="truncate font-mono text-[12px] uppercase tracking-wider pr-4">
+                              {session.title}
+                            </div>
+                            <div className="mt-1 truncate text-[11px] normal-case tracking-normal text-muted-foreground/90">
+                              {preview}
+                            </div>
+                          </button>
+                          {onDeleteSession && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteSession(session.id);
+                              }}
+                              className="absolute right-2 top-2 hidden h-5 w-5 items-center justify-center rounded-md bg-destructive/10 text-destructive border border-destructive/20 hover:bg-destructive hover:text-white group-hover/item:flex"
+                              title="Delete session"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
