@@ -96,7 +96,8 @@ function App() {
     setView("create");
   };
 
-  const updateReel = (sessionId: string, reel: Reel) => {
+  const updateReel = async (sessionId: string, reel: Reel) => {
+    // Optimistic update
     setSessions((prev) =>
       prev.map((s) =>
         s.id !== sessionId
@@ -109,6 +110,19 @@ function App() {
             }
       )
     );
+
+    try {
+      await apiFetch(`/api/reels/${reel.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: reel.title,
+          published: reel.published,
+        }),
+      });
+    } catch (error) {
+      console.error("Failed to update reel:", error);
+    }
   };
 
   const handleRefreshLibrary = useCallback(async () => {
@@ -176,10 +190,8 @@ function App() {
           {view === "explore" && <ExploreView />}
           {view === "library" && (
             <LibraryView
-              sessions={sessions}
               onOpen={openSession}
               onUpdateReel={updateReel}
-              onRefresh={handleRefreshLibrary}
             />
           )}
           {view === "youtube" && <YoutubeShortsView />}
@@ -226,7 +238,11 @@ function normalizeMessage(raw: any): Message {
       reel: {
         id: reel.id,
         title: reel.title ?? "Generated Reel",
-        duration: reel.duration ?? "0:15",
+        duration: (typeof reel.duration === 'string' && reel.duration.includes(':')) 
+          ? reel.duration 
+          : (typeof reel.duration === 'number' && !isNaN(reel.duration))
+            ? `${Math.floor(reel.duration / 60)}:${String(reel.duration % 60).padStart(2, '0')}`
+            : "0:15",
         thumbnailHue: Number.isFinite(reel.thumbnailHue) ? reel.thumbnailHue : 220,
         videoUrl:
           typeof reel.videoUrl === "string" && reel.videoUrl.trim()

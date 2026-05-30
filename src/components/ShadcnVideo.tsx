@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Maximize2, Pause, Play, Square, Volume2, VolumeX } from 'lucide-react';
-import apiFetch from '@/lib/api';
+import apiFetch, { BASE } from '@/lib/api';
 
 type Props = {
   src?: string;
@@ -31,7 +31,12 @@ export default function ShadcnVideo({ src, reelId, poster = null, className = ''
   }, [src]);
 
   const apiSrc = useMemo(() => {
-    if (src && src.startsWith('/api/')) return src;
+    if (!src) return null;
+    if (src.startsWith('/api/')) return src;
+    // Handle cases where BASE is already prepended
+    if (BASE && src.startsWith(BASE) && src.includes('/api/')) {
+       return src.substring(BASE.length);
+    }
     return null;
   }, [src]);
 
