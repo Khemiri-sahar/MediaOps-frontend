@@ -96,7 +96,8 @@ function App() {
     setView("create");
   };
 
-  const updateReel = (sessionId: string, reel: Reel) => {
+  const updateReel = async (sessionId: string, reel: Reel) => {
+    // Optimistic update
     setSessions((prev) =>
       prev.map((s) =>
         s.id !== sessionId
@@ -109,6 +110,19 @@ function App() {
             }
       )
     );
+
+    try {
+      await apiFetch(`/api/reels/${reel.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: reel.title,
+          published: reel.published,
+        }),
+      });
+    } catch (error) {
+      console.error("Failed to update reel:", error);
+    }
   };
 
   const handleRefreshLibrary = useCallback(async () => {
@@ -127,6 +141,32 @@ function App() {
     }
   };
 
+  const deleteSession = async (id: string) => {
+    if (!confirm("Are you sure you want to delete this session and all its generated videos?")) return;
+
+    try {
+      const response = await apiFetch(`/api/sessions/${id}`, {
+        method: "DELETE",
+      });
+
+      if (!response.ok) {
+        throw new Error(`Failed to delete session (${response.status})`);
+      }
+
+      setSessions((prev) => {
+        const next = prev.filter((s) => s.id !== id);
+        if (activeId === id && next.length > 0) {
+          setActiveId(next[0].id);
+        } else if (next.length === 0) {
+          void createSession();
+        }
+        return next;
+      });
+    } catch (error) {
+      console.error("Failed to delete session:", error);
+    }
+  };
+
   return (
     <ProtectedRoute>
       <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
@@ -137,6 +177,7 @@ function App() {
           onChange={setView}
           onNewSession={createSession}
           onOpenSession={openSession}
+          onDeleteSession={deleteSession}
         />
         <main key={view} className="fade-in min-w-0 flex-1">
           {view === "create" && active && (
@@ -149,10 +190,8 @@ function App() {
           {view === "explore" && <ExploreView />}
           {view === "library" && (
             <LibraryView
-              sessions={sessions}
               onOpen={openSession}
               onUpdateReel={updateReel}
-              onRefresh={handleRefreshLibrary}
             />
           )}
           {view === "youtube" && <YoutubeShortsView />}
@@ -199,7 +238,11 @@ function normalizeMessage(raw: any): Message {
       reel: {
         id: reel.id,
         title: reel.title ?? "Generated Reel",
-        duration: reel.duration ?? "0:15",
+        duration: (typeof reel.duration === 'string' && reel.duration.includes(':')) 
+          ? reel.duration 
+          : (typeof reel.duration === 'number' && !isNaN(reel.duration))
+            ? `${Math.floor(reel.duration / 60)}:${String(reel.duration % 60).padStart(2, '0')}`
+            : "0:15",
         thumbnailHue: Number.isFinite(reel.thumbnailHue) ? reel.thumbnailHue : 220,
         videoUrl:
           typeof reel.videoUrl === "string" && reel.videoUrl.trim()
