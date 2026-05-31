@@ -26,13 +26,28 @@ export default function ShadcnVideo({ src, reelId, poster = null, className = ''
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const directSrc = useMemo(() => {
-    if (src && /^(https?:|file:\/\/\/)/i.test(src)) return src;
+    if (!src) return null;
+    if (/^https?:\/\//i.test(src)) {
+      // If it looks like our internal stream but absolute, force it to NOT be a direct source
+      if (src.includes('/api/reels/') && src.endsWith('/stream')) return null;
+      return src;
+    }
     return null;
   }, [src]);
 
   const apiSrc = useMemo(() => {
     if (!src) return null;
+    
+    // If it's starting with /api/reels/.../stream, it's our authenticated endpoint
+    if (src.includes('/api/reels/') && src.endsWith('/stream')) {
+      const parts = src.split('/api/reels/');
+      const idAndStream = parts[1];
+      const id = idAndStream.split('/')[0];
+      return `/api/reels/${id}/stream`;
+    }
+
     if (src.startsWith('/api/')) return src;
+    
     // Handle cases where BASE is already prepended
     if (BASE && src.startsWith(BASE) && src.includes('/api/')) {
        return src.substring(BASE.length);
