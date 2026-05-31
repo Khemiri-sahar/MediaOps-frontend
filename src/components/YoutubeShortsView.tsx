@@ -18,7 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Link } from "@tanstack/react-router";
 
-const MOCK_MODE = import.meta.env.VITE_ENABLE_VIDEO_BACKEND !== "true";
+const MOCK_MODE = false
 
 export const DEFAULT_COUNT = 3;
 export const DEFAULT_CLIP_DURATION = 15;
@@ -224,22 +224,20 @@ export function YoutubeShortsView() {
         return;
       }
 
+      // Build payload matching backend expectations. Only include fields the backend cares about.
+      const token = localStorage.getItem("token");
       const payload: Record<string, unknown> = {
-        url: normalizedUrl,
-        mode,
-        autoHighlights,
+        video_url: normalizedUrl,
+        nb_shorts: count,
         ...(stylePreset ? { stylePreset } : {}),
       };
-      if (mode === "split") {
-        payload.count = count;
-        payload.clipDurationSec = clipDurationSec;
-      } else {
-        payload.teaserDurationSec = teaserDurationSec;
-      }
 
-      const res = await apiFetch("/api/videos/generate-clips", {
+      const res = await apiFetch("/api/generation/clip", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify(payload),
       });
 
@@ -249,9 +247,29 @@ export function YoutubeShortsView() {
         return;
       }
 
-      const { jobId, estimatedSec } = await res.json();
-      setJob({ jobId, estimatedSec, status: "queued", progress: 0 });
-      startPolling(jobId);
+      // Backend returns { job, reels, response }
+      const data = await res.json();
+      const backendJob = data.job as Record<string, any> | undefined;
+      const reels = Array.isArray(data.reels) ? data.reels : [];
+
+      const clips: GeneratedClip[] = reels.map((reel: any, i: number) => ({
+        id: reel.id,
+        title: reel.title || `Clip ${i + 1}`,
+        startSec: 0,
+        endSec: 0,
+        durationSec: 0,
+        thumbnailHue: (180 + i * 45) % 360,
+        downloadUrl: reel.videoUrl,
+      }));
+
+      // Set job as completed immediately for clipper (no polling needed)
+      setJob({
+        jobId: backendJob?.jobId || backendJob?.id || `clip-${Date.now()}`,
+        estimatedSec: 0,
+        status: "completed",
+        progress: 100,
+        clips,
+      });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Network error";
       setErrors({ submit: msg });
