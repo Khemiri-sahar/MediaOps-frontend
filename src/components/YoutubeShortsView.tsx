@@ -2,20 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import {
   YoutubeIcon,
   Play,
-  Download,
-  BookmarkPlus,
   RefreshCw,
-  Plus,
-  Trash2,
   AlertCircle,
-  Clock,
+  X,
 } from "lucide-react";
-import apiFetch from "@/lib/api";
+import apiFetch, { BASE } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
+import ShadcnVideo from "@/components/ShadcnVideo";
 import { Link } from "@tanstack/react-router";
 
 const MOCK_MODE = false
@@ -47,25 +41,23 @@ type Job = {
   error?: string;
 };
 
-type ManualTimestamp = {
-  id: string;
-  startSec: number | "";
-  endSec: number | "";
-};
-
-function normalizeYouTubeUrl(raw: string): string | null {
+function getYouTubeVideoId(raw: string): string | null {
   const s = raw.trim();
   const short = s.match(/youtu\.be\/([A-Za-z0-9_-]{11})/);
-  if (short) return `https://www.youtube.com/watch?v=${short[1]}`;
+  if (short) return short[1];
   const full = s.match(/youtube\.com\/(?:watch\?v=|shorts\/)([A-Za-z0-9_-]{11})/);
-  if (full) return `https://www.youtube.com/watch?v=${full[1]}`;
+  if (full) return full[1];
   return null;
 }
 
-function fmtSec(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
+function normalizeYouTubeUrl(raw: string): string | null {
+  const id = getYouTubeVideoId(raw);
+  if (!id) return null;
+  return `https://www.youtube.com/watch?v=${id}`;
+}
+
+function youtubeThumbnail(id: string): string {
+  return `https://img.youtube.com/vi/${id}/hqdefault.jpg`;
 }
 
 function jobStatusLabel(job: Job): string {
@@ -98,18 +90,13 @@ export function YoutubeShortsView() {
   const [url, setUrl] = useState("");
   const [mode, setMode] = useState<Mode>("split");
   const [count, setCount] = useState(DEFAULT_COUNT);
-  const [clipDurationSec, setClipDurationSec] = useState(DEFAULT_CLIP_DURATION);
-  const [teaserDurationSec, setTeaserDurationSec] = useState(DEFAULT_CLIP_DURATION);
-  const [autoHighlights, setAutoHighlights] = useState(true);
   const [stylePreset, setStylePreset] = useState<StylePreset | "">("");
-  const [manualTimestamps, setManualTimestamps] = useState<ManualTimestamp[]>(() =>
-    Array.from({ length: DEFAULT_COUNT }, (_, i) => ({ id: String(i), startSec: "", endSec: "" }))
-  );
 
   const [job, setJob] = useState<Job | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
-  const [previewClip, setPreviewClip] = useState<GeneratedClip | null>(null);
+  const [youtubePreviewId, setYoutubePreviewId] = useState<string | null>(null);
+  const [youtubePreviewPlaying, setYoutubePreviewPlaying] = useState(false);
 
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollJobIdRef = useRef<string | null>(null);
@@ -126,6 +113,10 @@ export function YoutubeShortsView() {
     },
     []
   );
+
+  useEffect(() => {
+    setYoutubePreviewPlaying(false);
+  }, [youtubePreviewId]);
 
   function stopPolling() {
     if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
@@ -172,26 +163,9 @@ export function YoutubeShortsView() {
     if (!normalizeYouTubeUrl(url)) {
       errs.url = "Enter a valid YouTube URL (youtube.com or youtu.be)";
     }
-
     if (mode === "split") {
       if (count < 1 || count > MAX_COUNT) {
         errs.count = `Count must be between 1 and ${MAX_COUNT}`;
-      }
-      if (clipDurationSec <= 0 || clipDurationSec > 600) {
-        errs.clipDurationSec = "Clip duration must be between 1 and 600 seconds";
-      }
-      if (!autoHighlights) {
-        manualTimestamps.forEach((ts, i) => {
-          if (ts.startSec === "" || ts.endSec === "") {
-            errs[`ts_${i}`] = "Fill in start and end";
-          } else if ((ts.startSec as number) >= (ts.endSec as number)) {
-            errs[`ts_${i}`] = "Start must be before end";
-          }
-        });
-      }
-    } else {
-      if (teaserDurationSec <= 0 || teaserDurationSec > 300) {
-        errs.teaserDurationSec = "Teaser duration must be between 1 and 300 seconds";
       }
     }
 
@@ -247,10 +221,12 @@ export function YoutubeShortsView() {
         return;
       }
 
-      // Backend returns { job, reels, response }
-      const data = await res.json();
-      const backendJob = data.job as Record<string, any> | undefined;
-      const reels = Array.isArray(data.reels) ? data.reels : [];
+      const responseBody = await res.json();
+      const backendData = responseBody?.data ?? responseBody;
+
+      // Backend returns { job, reels, response } inside the interceptor envelope.
+      const backendJob = backendData.job as Record<string, unknown> | undefined;
+      const reels = Array.isArray(backendData.reels) ? backendData.reels : [];
 
       const clips: GeneratedClip[] = reels.map((reel: any, i: number) => ({
         id: reel.id,
@@ -259,13 +235,18 @@ export function YoutubeShortsView() {
         endSec: 0,
         durationSec: 0,
         thumbnailHue: (180 + i * 45) % 360,
-        downloadUrl: reel.videoUrl,
+        downloadUrl:
+          typeof reel.videoUrl === "string" && reel.videoUrl.trim()
+            ? (/^https?:\/\//i.test(reel.videoUrl) ? reel.videoUrl : `${BASE}/api/reels/${reel.id}/stream`)
+            : reel.id
+              ? `${BASE}/api/reels/${reel.id}/stream`
+              : undefined,
       }));
 
       // Set job as completed immediately for clipper (no polling needed)
       setJob({
         jobId: backendJob?.jobId || backendJob?.id || `clip-${Date.now()}`,
-        estimatedSec: 0,
+        estimatedSec: Math.max(1, count),
         status: "completed",
         progress: 100,
         clips,
@@ -298,7 +279,7 @@ export function YoutubeShortsView() {
   }
 
   const isProcessing = job != null && (job.status === "queued" || job.status === "processing");
-  const showManualTimestamps = !autoHighlights && mode === "split";
+  const youtubePreviewSrc = youtubePreviewId ? `https://www.youtube.com/embed/${youtubePreviewId}?rel=0&autoplay=1` : null;
 
   return (
     <div className="flex h-full flex-col">
@@ -319,7 +300,6 @@ export function YoutubeShortsView() {
       <div className="flex-1 overflow-y-auto px-6 py-8">
         <div className="mx-auto max-w-3xl space-y-7">
           <p className="text-sm text-muted-foreground">
-            Tip: paste a YouTube link and choose how many clips to create.
           </p>
 
           {/* URL */}
@@ -372,7 +352,7 @@ export function YoutubeShortsView() {
             {mode === "split" && (
               <div className="space-y-2">
                 <label className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-                  Number of clips (1–{MAX_COUNT})
+                  max clips (1–{MAX_COUNT})
                 </label>
                 <input
                   type="number"
@@ -394,123 +374,11 @@ export function YoutubeShortsView() {
               </div>
             )}
 
-            <div className="space-y-2">
-              <label className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-                {mode === "split" ? "Clip duration (sec)" : "Teaser duration (sec)"}
-              </label>
-              <input
-                type="number"
-                min={1}
-                value={mode === "split" ? clipDurationSec : teaserDurationSec}
-                onChange={(e) => {
-                  const v = Math.max(1, Number(e.target.value));
-                  if (mode === "split") {
-                    setClipDurationSec(v);
-                    if (errors.clipDurationSec) setErrors((p) => ({ ...p, clipDurationSec: "" }));
-                  } else {
-                    setTeaserDurationSec(v);
-                    if (errors.teaserDurationSec) setErrors((p) => ({ ...p, teaserDurationSec: "" }));
-                  }
-                }}
-                className="w-full rounded-xl border border-border bg-card px-4 py-3 text-sm focus:border-primary/60 focus:outline-none"
-              />
-              {(errors.clipDurationSec || errors.teaserDurationSec) && (
-                <p className="flex items-center gap-1 text-xs text-destructive">
-                  <AlertCircle className="h-3 w-3 shrink-0" />
-                  {errors.clipDurationSec || errors.teaserDurationSec}
-                </p>
-              )}
-            </div>
+            {/* duration controls removed (not used) */}
           </div>
 
           {/* Auto-highlights toggle */}
-          <div className="flex items-center gap-3">
-            <Switch
-              id="auto-highlights"
-              checked={autoHighlights}
-              onCheckedChange={(v) => setAutoHighlights(v)}
-            />
-            <Label
-              htmlFor="auto-highlights"
-              className="cursor-pointer font-mono text-xs text-muted-foreground"
-            >
-              Auto-detect highlights
-            </Label>
-          </div>
-
-          {/* Manual timestamps (shown when auto-highlights is off in split mode) */}
-          {showManualTimestamps && (
-            <div className="fade-in space-y-3">
-              <label className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-                Manual timestamps
-              </label>
-              {manualTimestamps.map((ts, i) => (
-                <div key={ts.id} className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 shrink-0 text-right font-mono text-[10px] text-muted-foreground">
-                      {i + 1}
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={ts.startSec}
-                      onChange={(e) =>
-                        setManualTimestamps((prev) =>
-                          prev.map((t, j) => (j === i ? { ...t, startSec: Number(e.target.value) } : t))
-                        )
-                      }
-                      placeholder="Start (s)"
-                      className={`flex-1 rounded-lg border bg-card px-3 py-2 text-xs focus:border-primary/60 focus:outline-none ${
-                        errors[`ts_${i}`] ? "border-destructive" : "border-border"
-                      }`}
-                    />
-                    <span className="shrink-0 text-xs text-muted-foreground">→</span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={ts.endSec}
-                      onChange={(e) =>
-                        setManualTimestamps((prev) =>
-                          prev.map((t, j) => (j === i ? { ...t, endSec: Number(e.target.value) } : t))
-                        )
-                      }
-                      placeholder="End (s)"
-                      className={`flex-1 rounded-lg border bg-card px-3 py-2 text-xs focus:border-primary/60 focus:outline-none ${
-                        errors[`ts_${i}`] ? "border-destructive" : "border-border"
-                      }`}
-                    />
-                    <button
-                      onClick={() => setManualTimestamps((prev) => prev.filter((_, j) => j !== i))}
-                      disabled={manualTimestamps.length <= 1}
-                      aria-label="Remove timestamp"
-                      className="shrink-0 text-muted-foreground transition-colors hover:text-destructive disabled:opacity-30"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                  {errors[`ts_${i}`] && (
-                    <p className="ml-7 flex items-center gap-1 text-xs text-destructive">
-                      <AlertCircle className="h-3 w-3 shrink-0" />
-                      {errors[`ts_${i}`]}
-                    </p>
-                  )}
-                </div>
-              ))}
-              {manualTimestamps.length < MAX_COUNT && (
-                <button
-                  onClick={() =>
-                    setManualTimestamps((prev) => [
-                      ...prev,
-                      { id: String(Date.now()), startSec: "", endSec: "" },
-                    ])
-                  }
-                  className="ml-7 flex items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground transition-colors hover:text-primary"
-                >
-                  <Plus className="h-3 w-3" /> Add timestamp
-                </button>
-              )}
-            </div>
-          )}
+            {/* Removed duration and manual timestamp controls (not used) */}
 
           {/* Style preset */}
           <div className="space-y-2">
@@ -532,6 +400,25 @@ export function YoutubeShortsView() {
                   {p === "" ? "None" : p}
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* Preview and Submit error */}
+          <div className="flex items-center justify-between">
+            <div />
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  const id = getYouTubeVideoId(url);
+                  setYoutubePreviewId(id);
+                  setYoutubePreviewPlaying(false);
+                }}
+                disabled={!normalizeYouTubeUrl(url)}
+                className="px-3 py-1 font-mono text-xs"
+              >
+                Preview
+              </Button>
             </div>
           </div>
 
@@ -575,7 +462,7 @@ export function YoutubeShortsView() {
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
-                  <Clock className="h-3 w-3" />~{job.estimatedSec}s
+                  <span>Max {count} hooks</span>
                 </div>
               </div>
 
@@ -602,21 +489,105 @@ export function YoutubeShortsView() {
             </div>
           )}
 
-          {/* Clips grid */}
+          {/* YouTube preview inline panel */}
+          {youtubePreviewId && (
+            <div className="fade-in space-y-3 rounded-xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-medium">YouTube Preview</h3>
+                  <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                    inline preview · same frame style as library
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    setYoutubePreviewId(null);
+                    setYoutubePreviewPlaying(false);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/60 px-2.5 py-1 font-mono text-[11px] text-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                >
+                  <X className="h-3 w-3" />
+                  Clear
+                </button>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-border bg-black">
+                <div className="relative aspect-[16/9] w-full overflow-hidden bg-black">
+                  {youtubePreviewPlaying ? (
+                    youtubePreviewSrc && (
+                      <iframe
+                        title="YouTube Preview"
+                        src={youtubePreviewSrc}
+                        className="h-full w-full"
+                        frameBorder="0"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                      />
+                    )
+                  ) : (
+                    <>
+                      <img
+                        src={youtubeThumbnail(youtubePreviewId)}
+                        alt="YouTube preview thumbnail"
+                        className="h-full w-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-black/20" />
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <button
+                          onClick={() => setYoutubePreviewPlaying(true)}
+                          className="flex h-14 w-14 items-center justify-center rounded-full border border-white/20 bg-black/45 backdrop-blur-md transition-all hover:scale-110 hover:border-primary"
+                          aria-label="Play preview"
+                        >
+                          <Play className="h-5 w-5 translate-x-0.5 fill-white text-white" />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Returned videos */}
           {job?.status === "completed" && job.clips && (
             <div className="fade-in space-y-4">
               <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                {job.clips.length} {job.clips.length === 1 ? "clip" : "clips"} ready
+                Returned videos
               </div>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {job.clips.map((clip) => (
-                  <ClipCard
-                    key={clip.id}
-                    clip={clip}
-                    onPlay={() => setPreviewClip(clip)}
-                    onRegenerate={handleGenerate}
-                  />
+                  <div key={clip.id} className="space-y-3 rounded-xl border border-border bg-card p-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <h3 className="line-clamp-1 text-sm font-medium text-foreground">{clip.title}</h3>
+                        <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                          inline playback
+                        </p>
+                      </div>
+                      <button
+                        onClick={handleGenerate}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary/60 px-2.5 py-1 font-mono text-[11px] text-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        Regenerate
+                      </button>
+                    </div>
+                    <div className="overflow-hidden rounded-xl border border-border bg-black">
+                      {clip.downloadUrl ? (
+                        <ShadcnVideo src={clip.downloadUrl} className="h-full w-full" />
+                      ) : (
+                        <div
+                          className="relative aspect-[9/16] w-full overflow-hidden"
+                          style={{
+                            background: `radial-gradient(circle at 30% 30%, oklch(0.45 0.18 ${clip.thumbnailHue}) 0%, oklch(0.18 0.04 ${clip.thumbnailHue + 20}) 60%, oklch(0.12 0.02 260) 100%)`,
+                          }}
+                        >
+                          <div className="absolute inset-0 opacity-40 mix-blend-overlay shimmer" />
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 ))}
               </div>
             </div>
@@ -629,8 +600,8 @@ export function YoutubeShortsView() {
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-4">
           <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
             {mode === "split"
-              ? `split · ${count} clips · ${clipDurationSec}s each`
-              : `teaser · ${teaserDurationSec}s`}
+              ? `split · up to ${count} clips`
+              : `teaser`}
           </span>
           <Button
             onClick={handleGenerate}
@@ -649,118 +620,6 @@ export function YoutubeShortsView() {
         </div>
       </div>
 
-      {/* Clip preview modal */}
-      <Dialog open={previewClip != null} onOpenChange={() => setPreviewClip(null)}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="font-mono text-sm">
-              {previewClip?.title ?? "Preview"}
-            </DialogTitle>
-          </DialogHeader>
-          {previewClip && (
-            <div className="space-y-4">
-              <div
-                className="relative aspect-[9/16] w-full overflow-hidden rounded-lg"
-                style={{
-                  background: `radial-gradient(circle at 30% 30%, oklch(0.45 0.18 ${previewClip.thumbnailHue}) 0%, oklch(0.18 0.04 ${previewClip.thumbnailHue + 20}) 60%, oklch(0.12 0.02 260) 100%)`,
-                }}
-              >
-                <div className="absolute inset-0 opacity-40 mix-blend-overlay shimmer" />
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <div className="flex h-14 w-14 items-center justify-center rounded-full border border-white/20 bg-black/40 backdrop-blur-md">
-                    <Play className="h-5 w-5 translate-x-0.5 fill-white text-white" />
-                  </div>
-                </div>
-              </div>
-              <div className="grid grid-cols-3 gap-2 rounded-xl bg-secondary/40 p-4 text-center font-mono text-[11px]">
-                <div>
-                  <div className="mb-0.5 text-muted-foreground">Start</div>
-                  <div className="text-foreground">{fmtSec(previewClip.startSec)}</div>
-                </div>
-                <div>
-                  <div className="mb-0.5 text-muted-foreground">End</div>
-                  <div className="text-foreground">{fmtSec(previewClip.endSec)}</div>
-                </div>
-                <div>
-                  <div className="mb-0.5 text-muted-foreground">Duration</div>
-                  <div className="text-foreground">{previewClip.durationSec}s</div>
-                </div>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-    </div>
-  );
-}
-
-type ClipCardProps = {
-  clip: GeneratedClip;
-  onPlay: () => void;
-  onRegenerate: () => void;
-};
-
-function ClipCard({ clip, onPlay, onRegenerate }: ClipCardProps) {
-  const hue = clip.thumbnailHue;
-  return (
-    <div
-      className="card-hover group relative overflow-hidden rounded-xl border border-border bg-card"
-      style={{ background: "var(--gradient-card)" }}
-    >
-      {/* Thumbnail */}
-      <div
-        className="relative aspect-[9/16] w-full overflow-hidden"
-        style={{
-          background: `radial-gradient(circle at 30% 30%, oklch(0.45 0.18 ${hue}) 0%, oklch(0.18 0.04 ${hue + 20}) 60%, oklch(0.12 0.02 260) 100%)`,
-        }}
-      >
-        <div className="absolute inset-0 opacity-40 mix-blend-overlay shimmer" />
-        <div
-          className="absolute inset-0 opacity-20"
-          style={{
-            backgroundImage:
-              "linear-gradient(to right, rgba(255,255,255,.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,.08) 1px, transparent 1px)",
-            backgroundSize: "32px 32px",
-          }}
-        />
-        <div className="absolute inset-0 flex items-center justify-center">
-          <button
-            onClick={onPlay}
-            aria-label="Play preview"
-            className="flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-black/40 backdrop-blur-md transition-all group-hover:scale-110 group-hover:border-primary group-hover:bg-primary/20"
-          >
-            <Play className="h-4 w-4 translate-x-0.5 fill-white text-white transition-colors group-hover:fill-primary group-hover:text-primary" />
-          </button>
-        </div>
-        <div className="absolute bottom-2 right-2 rounded-md border border-white/10 bg-black/60 px-2 py-0.5 font-mono text-[10px] tracking-wider text-white/90 backdrop-blur">
-          {clip.durationSec}s
-        </div>
-        <div className="absolute bottom-2 left-2 rounded-md border border-white/10 bg-black/60 px-2 py-0.5 font-mono text-[10px] tracking-wider text-white/70 backdrop-blur">
-          {fmtSec(clip.startSec)} → {fmtSec(clip.endSec)}
-        </div>
-      </div>
-
-      {/* Body */}
-      <div className="p-4">
-        <h3 className="line-clamp-1 text-sm font-medium text-foreground">{clip.title}</h3>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button className="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary/60 px-2.5 py-1 font-mono text-[11px] text-foreground transition-colors hover:border-primary/40 hover:text-primary">
-            <Download className="h-3 w-3" />
-            Download
-          </button>
-          <button className="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary/60 px-2.5 py-1 font-mono text-[11px] text-foreground transition-colors hover:border-primary/40 hover:text-primary">
-            <BookmarkPlus className="h-3 w-3" />
-            Add to Library
-          </button>
-          <button
-            onClick={onRegenerate}
-            className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary/60 px-2.5 py-1 font-mono text-[11px] text-foreground transition-colors hover:border-primary/40 hover:text-primary"
-          >
-            <RefreshCw className="h-3 w-3" />
-            Regenerate
-          </button>
-        </div>
-      </div>
     </div>
   );
 }
