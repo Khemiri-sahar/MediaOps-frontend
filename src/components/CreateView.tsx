@@ -12,6 +12,7 @@ type Props = {
 
 export function CreateView({ session, onUpdate, onPersistMessage }: Props) {
   const [input, setInput] = useState("");
+  const [mode, setMode] = useState<"prompt" | "script">("prompt");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
@@ -41,7 +42,9 @@ export function CreateView({ session, onUpdate, onPersistMessage }: Props) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            topic: text,
+            // Prompt mode: `topic` is scraped for context. Script mode: `script`
+            // is used verbatim as the narration and web scraping is skipped.
+            ...(mode === "script" ? { script: text } : { topic: text }),
             sessionId: session.id,
             limit: 1,
             generate_video: true,
@@ -182,6 +185,25 @@ export function CreateView({ session, onUpdate, onPersistMessage }: Props) {
               {error}
             </div>
           )}
+          <div className="mb-2 inline-flex rounded-lg border border-border bg-secondary/40 p-0.5 font-mono text-[10px] uppercase tracking-widest">
+            {([
+              { key: "prompt", label: "Prompt" },
+              { key: "script", label: "Script" },
+            ] as const).map((m) => (
+              <button
+                key={m.key}
+                type="button"
+                onClick={() => setMode(m.key)}
+                className={`rounded-md px-3 py-1 transition-colors ${
+                  mode === m.key
+                    ? "bg-primary text-primary-foreground shadow-[0_4px_16px_-6px_var(--glow)]"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
           <div className="group relative rounded-2xl border border-border bg-card transition-colors focus-within:border-primary/60 focus-within:shadow-[0_0_0_4px_color-mix(in_oklab,var(--glow)_15%,transparent)]">
             <textarea
               value={input}
@@ -192,8 +214,12 @@ export function CreateView({ session, onUpdate, onPersistMessage }: Props) {
                   submit();
                 }
               }}
-              placeholder="Describe your reel idea..."
-              rows={2}
+              placeholder={
+                mode === "script"
+                  ? "Paste your full script — it becomes the narration, word for word..."
+                  : "Describe your reel idea..."
+              }
+              rows={mode === "script" ? 5 : 2}
               className="w-full resize-none bg-transparent px-4 py-3.5 pr-14 text-sm placeholder:text-muted-foreground focus:outline-none"
             />
             <button
@@ -207,7 +233,7 @@ export function CreateView({ session, onUpdate, onPersistMessage }: Props) {
           </div>
           <div className="mt-2 flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
             <span>shift + enter for newline</span>
-            <span>·  preview model: cinetic-v2</span>
+            <span>{mode === "script" ? "· using your script verbatim" : "·  preview model: cinetic-v2"}</span>
           </div>
         </div>
       </div>
